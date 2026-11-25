@@ -1,0 +1,17 @@
+# Upload only the frontend and its shared, secret-free business rules.
+/*
+!src
+!shared
+!public
+!server
+/server/*
+!/server/agent-domain.js
+!/server/response-library.js
+!/server/visit-receipt-pdf.js
+!scripts
+/scripts/*
+!/scripts/check-deployment.mjs
+!package.json
+!package-lock.json
+!index.html
+!vercel.json
