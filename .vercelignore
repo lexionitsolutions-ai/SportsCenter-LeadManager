@@ -7,6 +7,7 @@
 /server/*
 !/server/agent-domain.js
 !/server/response-library.js
+!/server/service-intake.js
 !/server/visit-receipt-pdf.js
 !scripts
 /scripts/*

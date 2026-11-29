@@ -5,6 +5,7 @@ import { readDemo, writeDemo } from './demo-database';
 import { normalizeInquiry,today } from './domain';
 import {validateFollowupEntry} from './followup-domain';
 import {validateSale,coverageFor,convertedSaleInquiry} from './sales-domain';
+import {phoneNumber} from '../server/agent-domain';
 export const supabase = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY ? createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY) : null;
 const KEY='sports-center-demo-v1';
 export async function loadData(role) {
@@ -74,6 +75,19 @@ export async function submitPublicService(token,issue,machine){
  const call={id:crypto.randomUUID(),gym_id:gym.id,name:gym.name,phone:gym.phone,machine,issue,status:'Open',created_at:new Date().toISOString(),resolved_at:null,resolution:'',charge:0};
  const event={id:crypto.randomUUID(),call_id:call.id,status:'Open',notes:issue,actor_name:'Customer',created_at:call.created_at};
  await writeDemo({...data,service_calls:[call,...data.service_calls],service_events:[event,...data.service_events]});return call.id;
+}
+export async function bookDemoAgentService(details,conversation){
+ if(supabase)throw Error('Live WhatsApp bookings are created by the authenticated worker.');
+ if(!details.ready||!details.gym_name?.trim()||!details.location?.trim()||!details.machine?.trim()||!details.issue?.trim())throw Error('Complete the gym, location, machine and issue first.');
+ const data=await readDemo(),phone=phoneNumber(conversation.phone);
+ if(!data||!phone)throw Error('Choose a demo customer with a valid phone number.');
+ let gym=data.gyms.find(g=>g.name.trim().toLowerCase()===details.gym_name.trim().toLowerCase()&&phoneNumber(g.phone)===phone);
+ if(!gym)gym={id:crypto.randomUUID(),name:details.gym_name.trim(),phone,contact:details.contact_name||conversation.name||details.gym_name,location:details.location,amc_renewal:null};
+ const existing=data.service_calls.find(c=>c.gym_id===gym.id&&c.phone===phone&&c.status!=='Resolved'&&c.machine.toLowerCase()===details.machine.toLowerCase()&&c.issue.toLowerCase()===details.issue.toLowerCase());
+ if(existing)return existing;
+ const call={id:crypto.randomUUID(),gym_id:gym.id,name:gym.name,phone,machine:details.machine,issue:details.issue,location:details.location,source:'whatsapp',status:'Open',created_at:new Date().toISOString(),resolved_at:null,resolution:'',charge:0};
+ await writeDemo({...data,gyms:[gym,...data.gyms.filter(g=>g.id!==gym.id)],service_calls:[call,...data.service_calls],service_events:[{id:crypto.randomUUID(),call_id:call.id,status:'Open',notes:call.issue,actor_name:'WhatsApp customer',created_at:call.created_at},...data.service_events]});
+ return call;
 }
 export async function saveFollowup(id,input,data,actorName){
  const entry=validateFollowupEntry(input),current=data.inquiries.find(i=>i.id===id);

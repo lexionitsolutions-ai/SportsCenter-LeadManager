@@ -1,3 +1,4 @@
+import {repairIntake,hasMachineFault} from './service-intake.js';
 export const SCENARIO_EXAMPLES = [
  ['Welcome','Hi','Introduce the Sports Center assistant and offer help.'],
  ['Services','What services do you offer?','Explain Sports Center services and ask what the customer is planning.'],
@@ -9,6 +10,8 @@ export const SCENARIO_EXAMPLES = [
  ['Meeting','Can I meet Mayuri tomorrow?','Collect preferred date/time; show tentative demo times when available.'],
  ['Callback','Please call me at 3 pm','Save a callback request for Mayuri.'],
  ['Service / AMC','My treadmill needs repair','Collect equipment, issue, location and service details.'],
+ ['AMC plan','I need an AMC plan for my gym','Collect AMC requirements for review; a plan enquiry does not book a repair.'],
+ ['Sports Turf','I need a sports turf','Collect sport, site location, area, new installation or replacement and budget.'],
  ['Delivery / order','Where is my order?','Collect an order reference and location for review.'],
  ['Home gym','I want a home gym setup','Ask about room dimensions, goals, equipment and budget.'],
  ['School / sports','We need school sports equipment','Collect sports, quantities, age groups and location.'],
@@ -16,7 +19,7 @@ export const SCENARIO_EXAMPLES = [
  ['Opt out','STOP','Stop messages and cancel queued replies immediately.'],
 ];
 const names={quotation:'Machinery quotation',meeting:'Meeting with Mayuri Pathak',callback:'Callback request',service:'Service / AMC request',order:'Order / delivery request',general:'Customer requirements'};
-export const SERVICE_OVERVIEW='At Sports Center, we help with gym machinery, complete professional gym setups, home gyms, dumbbells, racks and benches, school and sports equipment, and equipment servicing / AMC.';
+export const SERVICE_OVERVIEW='Our services:\n1. Gym Setup - professional gym setups and home gyms\n2. AMC for machinery and gyms\n3. Sports Equipment\n4. Sports Turf\n5. Any sports-related query';
 const actions={quotation:'Review the equipment list, clarify missing quantities/location and prepare suitable options and a quotation.',meeting:'Check availability and confirm the requested date, time and meeting format with the customer.',callback:'Contact the customer at their preferred time after checking availability.',service:'Review the equipment issue, request any missing details and arrange technician support and charges.',order:'Check the order or stock status and confirm delivery details with the customer.',general:'Read the customer question and provide a verified answer or ask a focused clarification.'};
 // Summaries quote the customer's own requirements rather than claiming facts not supplied.
 export function prepareHandoff(action,{history=[],conversation={}}={}) {
@@ -45,8 +48,14 @@ function request(kind,status,text,context,message,extra={}) {
 }
 export function businessReply({text,conversation={},catalog=[],slots=[],now=new Date(),dateFromText,today}) {
  const lower=text.toLowerCase(),ctx=conversation.context||{};
- const greeting=/^(?:(?:hi|hello|hey|namaste|good (?:morning|afternoon|evening))(?:\s+(?:sports?\s*cent(?:er|re)|ma['’]?am|mayuri))?[!,.\s]*)+$/i.test(text);
- if(greeting)return {kind:'reply',text:`Hello${conversation.name?' '+conversation.name:''}! A warm welcome to Sports Center. I'm Mayuri Pathak's assistant, and I'm happy to help you.\n\n${ctx.flow?'We can continue with your '+(names[ctx.flow]||'request')+', or you can ask me something else.':SERVICE_OVERVIEW+'\n\nWhat are you planning, and how can we help?'}`};
+ const greeting=/^(?:(?:hi+|high|hel+o+|hey+|namaste|good (?:morning|afternoon|evening))(?:\s+(?:sports?\s*cent(?:er|re)|ma['’]?am|mayuri))?[!,.\s]*)+$/i.test(text);
+ if(greeting)return {kind:'reply',context:{...ctx,awaiting_service_choice:!ctx.flow},text:`Hello! A warm welcome to Sports Center. I'm Mayuri Pathak's assistant.\n\n${SERVICE_OVERVIEW}\n\n${ctx.flow?'We can continue with your '+(names[ctx.flow]||'request')+'. Tell me what you need next.':'Reply with a number or tell us what you need.'}`};
+ const choice=text.match(/^([1-5])[.!\s]*$/);
+ if(choice&&(!ctx.flow||ctx.awaiting_service_choice)){
+  if(choice[1]==='5')return request('general','collecting','We can help with sports-related queries. Please share your question, your location, and what you need help with. Mayuri and the Sports Center team will guide you.',{...ctx,flow:null,awaiting_service_choice:false},text);
+  const selected=['gym setup','AMC plan for my gym','sports equipment','sports turf','sports-related query'][Number(choice[1])-1];
+  return businessReply({text:selected,conversation:{...conversation,context:{...ctx,awaiting_service_choice:false}},catalog,slots,now,dateFromText,today});
+ }
  if(/^(thanks|thank you|thankyou|ok|okay|great|fine|nice|perfect|bye|good night|👍)[!.\s]*$/i.test(text))return {kind:'reply',text:'You are welcome! Mayuri Pathak and the Sports Center team look forward to helping you. Message us here whenever you need equipment, a quotation or assistance.'};
  const quote=/\b(quotations?|quotes?|prices?|pricing|cost|rates?|mrp|kitna)\b/i.test(text);
  const meeting=/\b(meet|meeting|appointment|time slots?|available times?|availability to meet|book a visit|visit (?:you|her|mayuri|your showroom))\b/i.test(text);
@@ -55,6 +64,9 @@ export function businessReply({text,conversation={},catalog=[],slots=[],now=new 
  const order=/\b(order|delivery|dispatch|shipment|tracking|stock|available|availability)\b/i.test(text)&&!quote&&!meeting;
  const servicesQuestion=/\b(what|which|your|all)\s+services?\b|\bservices? (?:do you|you|available|offered|provided)\b|\b(what do you (?:do|offer|sell)|how can you help)\b/i.test(text);
  const serviceIntro=servicesQuestion?`${SERVICE_OVERVIEW}\n\n`:'';
+ if(!servicesQuestion&&(hasMachineFault(text)||(ctx.flow==='service'&&!quote&&!meeting&&!callback&&!order)))return repairIntake(text,conversation);
+ if(!servicesQuestion&&(/\bamc\b|\bmaintenance (?:plan|contract)\b/i.test(text)||(ctx.flow==='amc'&&!meeting&&!quote&&!callback&&!order)))return request('service','collecting',`We provide AMC for machinery and gyms. Please share your gym name, location, machine types and quantities, and whether you need a new AMC or renewal. If a machine has a fault, describe the problem and I can arrange a service call. Mayuri will confirm AMC pricing and coverage.`,{...ctx,flow:'amc',awaiting_service_choice:false},text,{details:{request_type:'amc_enquiry'}});
+ if(!servicesQuestion&&(/\bturf\b/i.test(text)||(ctx.flow==='turf'&&!meeting&&!quote&&!callback&&!order)))return request('quotation','collecting','We can help with Sports Turf. Please share the sport, site location, available area or dimensions, whether it is a new installation or replacement, and your budget if known. Mayuri will review the requirements and confirm options and pricing.',{...ctx,flow:'turf',awaiting_service_choice:false},text,{details:{request_type:'sports_turf'}});
  const explicitNew=quote||meeting||callback||service||order||servicesQuestion;
  const followFlow=!explicitNew?ctx.flow:null;
  if(servicesQuestion&&!meeting&&!quote&&!callback&&!service&&!order)return {kind:'reply',text:`Of course, I'd be happy to help! ${SERVICE_OVERVIEW}\n\nAre you setting up a professional gym, planning a home gym, buying sports equipment or looking for service support? Tell me a little about your requirement, and I'll help you with the next step on Mayuri Pathak's behalf.`};
@@ -84,7 +96,7 @@ export function businessReply({text,conversation={},catalog=[],slots=[],now=new 
   const details=!quote&&text.length>8&&!/^(yes|no|send|please|sure)[!.\s]*$/i.test(text);
   return request('quotation',details?'pending':'collecting',details?`Thank you. I have recorded your machinery requirements for Mayuri Pathak. I will coordinate with her and get back to you with the quotation as soon as she has reviewed the details.\n\nIf not already included, please share your name, machine quantities, delivery location and optional budget. You can add more equipment to the list here. Mayuri will confirm the final prices, discount, GST, transport and availability.`:`Certainly! Please send the list of all machinery you require, with the quantity of each machine. Also share your name, gym/location and optional budget.\n\nYou can write, for example: "2 lat pulldowns, 1 chest press, 1 leg press - Pune."\n\nI will coordinate with Mayuri Pathak and get back to you with the quotation as soon as she has reviewed your requirements.`,{...ctx,flow:'quotation'},text);
  }
- if(service||followFlow==='service')return request('service',ctx.flow==='service'?'pending':'collecting',`I'm sorry you're having trouble with your equipment. I'll help get the details to Mayuri Pathak so the team can assist. Please share the machine name/model, what is happening, your location, and whether it is under AMC. A photo or short video is welcome too.\n\n${ctx.flow==='service'?'Thank you, your latest details have been saved. ':''}Mayuri will confirm technician availability, the visit time and any charges.`,{...ctx,flow:'service'},text);
+ if(service||followFlow==='service')return repairIntake(text,conversation);
  if(order||followFlow==='order')return request('order',ctx.flow==='order'?'pending':'collecting',`Of course, I'll help you follow this up with Mayuri Pathak. Please share your name, order/quotation reference if you have one, the machine names and delivery location.\n\nI've saved your query for her to check the current status and confirm availability or delivery details with you.`,{...ctx,flow:'order'},text);
  if(/\b(home gym|gym setup|set up.*gym|opening.*gym|start.*gym|gym.*budget|commercial gym|professional gym|school|college|sports|cricket|badminton|football|dumbbell|rack|machin(?:es?|ery|eries)|equipments?)\b/i.test(text)){
   const home=/home gym/i.test(text),school=/school|college/i.test(text),sport=/sports|cricket|badminton|football/i.test(text);

@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {PGlite} from '@electric-sql/pglite';
+import {decideReply} from '../server/agent-domain.js';
+import {businessPdf,businessCaption} from '../shared/business-receipt.js';
+const migration='migrations/20261129104118_whatsapp_service_booking.sql';
+test('WhatsApp complaint books a technician job atomically, deduplicates, verifies coverage and queues a completion bill',async()=>{
+ const db=new PGlite(),q=async(sql,args=[]) => (await db.query(sql,args)).rows,val=async(sql,args=[])=>Object.values((await q(sql,args))[0])[0];
+ const admin='00000000-0000-0000-0000-000000000001',tech='00000000-0000-0000-0000-000000000002';
+ try{
+  await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_app_meta_data jsonb default '{}'::jsonb);
+  create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+  grant usage on schema public,auth to authenticated,service_role,anon;grant execute on function auth.uid() to authenticated,service_role;`);
+  for(const file of ['schema.sql','quotations.sql','whatsapp-agent.sql','staff-accounts.sql','migrations/20261124132142_expanded_whatsapp_assistant.sql','migrations/20261124134237_warm_assistant_summaries.sql','migrations/20261124172214_service_visit_receipts.sql','migrations/20261124180240_sales_followup_history.sql','sales-service.sql',migration])await db.exec(await readFile(new URL('../supabase/'+file,import.meta.url),'utf8'));
+  await q('insert into auth.users(id) values($1),($2)',[admin,tech]);
+  await q("insert into profiles(id,name,role) values($1,'Admin','admin'),($2,'Technician','technician')",[admin,tech]);
+  await db.exec('update agent_settings set enabled=true,reply_to_new_contacts=true');
+  await db.exec('set role service_role');
+  let seq=0;
+  async function receive(text,phone='919876543210'){
+   await db.exec('set role service_role');
+   const id='wa-'+(++seq);
+   const event={id,type:'message',provider_id:id,phone,text,occurred_at:new Date(Date.now()+seq*1000).toISOString()};
+   await val('select agent_receive($1)',[event]);
+   const c=(await q('select * from agent_conversations where phone=$1',[phone]))[0];
+   const m=(await q('select * from agent_messages where conversation_id=$1 order by occurred_at desc limit 1',[c.id]))[0];
+   const action=decideReply({text,conversation:c});
+   assert.equal(await val('select agent_apply_reply($1,$2,$3)',[m.id,c.revision,action]),true);
+   await db.exec('reset role');
+   return {c,m,action};
+  }
+  await receive('high');await receive('My treadmill is not working');
+  assert.equal(await val("select count(*) from service_calls"),0);
+  await receive('Test Gym');assert.equal(await val('select count(*) from service_calls'),0);
+  const last=await receive('Tarabai Park, Kolhapur');
+  assert.equal(await val('select count(*) from service_calls'),1);
+  const call=(await q('select * from service_calls'))[0];
+  assert.equal(call.machine,'treadmill');assert.equal(call.phone,'919876543210');assert.equal(call.source,'whatsapp');assert.equal(call.location,'Tarabai Park, Kolhapur');
+  assert.equal(await val('select count(*) from business_receipts where call_id=$1',[call.id]),1);
+  assert.match(await val("select body from agent_outbox where dedupe_key=$1",['reply:'+last.m.id]),/Service call booked.*Reference:/s);
+  assert.equal(await val('select agent_apply_reply($1,$2,$3)',[last.m.id,last.c.revision,last.action]),false);
+  await receive('Gym: Test Gym\nLocation: Tarabai Park, Kolhapur\nMachine: treadmill\nIssue: My treadmill is not working');
+  assert.equal(await val('select count(*) from service_calls'),1,'repeated identical complaint reuses open job');
+  assert.equal(await val('select count(*) from gyms'),1);
+  await db.exec('reset role');
+  // A real equipment sale establishes coverage; the customer AMC claim does not.
+  await q("insert into sales(name,phone,contact,location,category,goods,amount_paid,pending_amount,payment_method,cash_amount,upi_amount,delivery_date,created_by,gym_id) values('Test Gym','919876543210','Test','Kolhapur','Gym equipments','Treadmill',1000,0,'Cash',1000,0,current_date,$1,$2)",[admin,call.gym_id]);
+  const coverage=await val('select id from sales limit 1');
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[tech]);await db.exec('set role authenticated');
+  assert.equal(await val('select count(*) from service_calls'),1,'technician sees the WhatsApp job');
+  assert.equal(await val('select count(*) from agent_requests'),0,'technician cannot read private WhatsApp conversations');
+  await assert.rejects(val('select agent_apply_reply($1,$2,$3)',[last.m.id,last.c.revision,last.action]),/permission denied/);
+  await val("select transition_service_call($1,'In progress','',0,'Open')",[call.id]);
+  await assert.rejects(val("select transition_service_call($1,'Resolved','Adjusted belt',500,'In progress',$2)",[call.id,coverage]),/free/);
+  await val("select transition_service_call($1,'Resolved','Adjusted belt and tested',0,'In progress',$2)",[call.id,coverage]);
+  const final=(await q("select snapshot from business_receipts where call_id=$1 and snapshot->'record'->>'status'='Resolved'",[call.id]))[0].snapshot;
+  assert.equal(final.record.amc_covered,true);assert.equal(Number(final.record.charge),0);
+  assert.match(businessCaption(final),/Covered under AMC/);assert.match(businessCaption(final),/Adjusted belt/);
+  assert.match(businessPdf(final).internal.pages.flat().join('\n'),/AMC COVERED - FREE SERVICING/);
+  await db.exec('reset role;set role service_role');
+  const paid=await receive('Gym: New Gym\nLocation: Pune\nMachine: Chest press\nIssue: Cable snapped\nAMC: yes','919999999999');
+  await db.exec('reset role');const paidCall=(await q("select * from service_calls where phone='919999999999'"))[0];
+  await q("select set_config('request.jwt.claim.sub',$1,false)",[tech]);await db.exec('set role authenticated');
+  await val("select transition_service_call($1,'Resolved','Replaced cable',750,'Open')",[paidCall.id]);
+  const paidBill=(await q("select snapshot from business_receipts where call_id=$1 and snapshot->'record'->>'status'='Resolved'",[paidCall.id]))[0].snapshot;
+  assert.equal(paidBill.record.amc_covered,false,'unverified customer claim does not confer free coverage');
+  assert.match(businessCaption(paidBill),/AMC coverage not applied/);assert.match(businessCaption(paidBill),/750.00/);
+  await db.exec('reset role;set role service_role');
+  await receive('STOP','918888888888');
+  await receive('Gym: Blocked Gym\nLocation: Pune\nMachine: treadmill\nIssue: broken','918888888888');
+  assert.equal(await val("select count(*) from service_calls where phone='918888888888'"),0);
+  await db.exec('reset role;set role anon');
+  await assert.rejects(val('select agent_apply_reply($1,$2,$3)',[last.m.id,last.c.revision,last.action]),/permission denied/);
+ }finally{await db.close();}
+});

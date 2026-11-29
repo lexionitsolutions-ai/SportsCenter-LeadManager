@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {MessageCircle, RefreshCw, Send, UserRound, Bot, CheckCircle2} from 'lucide-react';
-import {supabase} from './store';
+import {supabase,bookDemoAgentService} from './store';
 import {whatsappNumber} from './whatsapp';
 import {decideReply, indiaDate, isStop} from '../server/agent-domain';
 import './agent.css';
@@ -69,7 +69,12 @@ export default function AgentWorkspace({inquiries,onRefresh,catalog=[]}) {
  });}
  function simulate(e){e.preventDefault();act(async()=>{
   const now=new Date().toISOString(),m={id:crypto.randomUUID(),conversation_id:selected,body:sample,occurred_at:now};
-  const action=demo.settings.enabled||isStop(sample)?decideReply({text:sample,conversation,inquiry:linked,catalog,slots:demo.slots||[],history:[...demo.messages.filter(m=>m.conversation_id===selected).slice(-11),m]}):{kind:'skip',text:''};
+  let action=demo.settings.enabled||isStop(sample)?decideReply({text:sample,conversation,inquiry:linked,catalog,slots:demo.slots||[],history:[...demo.messages.filter(m=>m.conversation_id===selected).slice(-11),m]}):{kind:'skip',text:''};
+  if(action.request?.details?.request_type==='repair'&&action.request.details.ready){
+   const call=await bookDemoAgentService(action.request.details,conversation);
+   action={...action,text:action.text+`\n\nDemo service call booked. Reference: ${call.id}`,context:{...action.context,flow:null,service_intake:null,last_service_call_id:call.id},request:{...action.request,status:'completed',details:{...action.request.details,service_call_id:call.id,booking_status:'booked'}}};
+   await onRefresh?.();
+  }
   setDemo(d=>({...d,messages:[...d.messages,m],conversations:d.conversations.map(c=>c.id===selected?{...c,last_inbound_at:now,context:{...c.context,...action.context},...(action.kind==='stop'?{opted_out:true,consent:false}:{}),...(action.kind==='schedule_proposal'?{pending_date:action.date}:{}),...(action.kind==='schedule_confirm'?{pending_date:null}:{}),...(['handoff','not_interested'].includes(action.kind)?{mode:'human'}:{}),...(action.text?{last_outbound_at:now}:{})}:c),
    requests:action.request?[...(d.requests||[]).filter(r=>!(r.conversation_id===selected&&r.kind===action.request.kind&&r.status!=='completed')),{...(d.requests||[]).find(r=>r.conversation_id===selected&&r.kind===action.request.kind&&r.status!=='completed'),...action.request,id:(d.requests||[]).find(r=>r.conversation_id===selected&&r.kind===action.request.kind&&r.status!=='completed')?.id||crypto.randomUUID(),conversation_id:selected,details:{...action.request.details,messages:[...((d.requests||[]).find(r=>r.conversation_id===selected&&r.kind===action.request.kind&&r.status!=='completed')?.details?.messages||[]),sample]},created_at:now,updated_at:now}]:d.requests,
    tasks:action.task?[...d.tasks.filter(t=>!(t.conversation_id===selected&&t.title===action.task&&!t.done)),{...d.tasks.find(t=>t.conversation_id===selected&&t.title===action.task&&!t.done),id:d.tasks.find(t=>t.conversation_id===selected&&t.title===action.task&&!t.done)?.id||crypto.randomUUID(),conversation_id:selected,title:action.task,...action.handoff,done:false,created_at:now}]:d.tasks,

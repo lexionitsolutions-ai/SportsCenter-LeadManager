@@ -3,6 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server ./server
+COPY shared ./shared
 USER node
 EXPOSE 8787
 CMD ["node", "server/index.js"]

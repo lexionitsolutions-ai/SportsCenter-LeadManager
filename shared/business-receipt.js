@@ -5,7 +5,7 @@ const businessDay=value=>value?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/K
 export function businessFilename({kind,record}){return `SC-${kind==='sale'?'Sale':'Service'}-${record.id}-${record.status||'receipt'}.pdf`;}
 export function businessCaption({kind,record:r}){
  if(kind==='sale')return `Sports Center sale receipt for ${r.name}. ${r.goods}. Paid ${amount(r.amount_paid)}; pending ${amount(r.pending_amount)}.${r.coverage_end?` ${r.category==='Gym equipments'?'First year AMC and servicing free. ':''}AMC renewal due ${r.coverage_end}.`:''}`;
- return `Sports Center service ${r.status==='Resolved'?'resolved':'request received'} for ${r.name}. Issue: ${r.issue}.${r.status==='Resolved'?` Resolution: ${r.resolution}. Resolved on ${businessDay(r.resolved_at)}. Amount collected: ${amount(r.charge)}.`:' Our technician will contact you. Amount collected: INR 0.00.'}`;
+ return `Sports Center service ${r.status==='Resolved'?'resolved':'request received'} for ${r.name}. Machine: ${r.machine||'Not specified'}. Issue: ${r.issue}.${r.status==='Resolved'?` Resolution: ${r.resolution}. Resolved on ${businessDay(r.resolved_at)}. ${r.amc_covered?'Covered under AMC - no service charge.':'AMC coverage not applied.'} Amount collected: ${amount(r.charge)}.`:' Our technician will contact you. Amount collected: INR 0.00.'}`;
 }
 export function businessPdf({kind,record:r}){
  const doc=new jsPDF();let y=25;
@@ -15,7 +15,7 @@ export function businessPdf({kind,record:r}){
   const lines=doc.splitTextToSize(String(text??'').replace(/₹/g,'INR ').replace(/[\u2010-\u2015]/g,'-'),170);
   for(const line of lines){if(y>275){doc.addPage();y=23;}doc.text(line,20,y);y+=size*0.5+3;}y+=3;
  };
- write('SPORTS CENTER',22,true);write(kind==='sale'?'SALE RECEIPT':r.status==='Resolved'?'SERVICE RESOLUTION RECEIPT':'SERVICE BOOKING RECEIPT',14,true);
+ write('SPORTS CENTER',22,true);write(kind==='sale'?'SALE RECEIPT':r.status==='Resolved'?'SERVICE COMPLETION BILL':'SERVICE BOOKING RECEIPT',14,true);
  write(`Reference: ${r.id}`,9);write(`Customer: ${r.name}`,13,true);write(`Contact: ${r.phone}`);
  if(kind==='sale'){
   write(`Sale date: ${r.sold_on||r.created_at?.slice(0,10)||''}`);write(`Category: ${r.category}`);
@@ -33,8 +33,10 @@ export function businessPdf({kind,record:r}){
   if(r.coverage_end){write(`AMC starts: ${r.coverage_start} | Renewal due: ${r.coverage_end}`,12,true);write(r.category==='Gym equipments'?'First year AMC and servicing are FREE from delivery.':`AMC period: ${r.amc_period==='Custom days'?r.custom_days+' days':r.amc_period}`);write('Coverage applies to the equipment recorded in this sale.');}
  }else{
   write(`Status: ${r.status}`,12,true);write(`Raised: ${businessDay(r.created_at)}`);write(`Equipment: ${r.machine||'Not specified'}`);write(`Issue: ${r.issue}`);
+  if(r.location)write(`Service location: ${r.location}`);
   if(r.status==='Resolved'){write(`Resolution: ${r.resolution}`);write(`Resolved: ${businessDay(r.resolved_at)}`);write(`Technician: ${r.technician_name}`);}
   if(r.amc_covered)write('AMC COVERED - FREE SERVICING',12,true);
+  else if(r.status==='Resolved')write('Coverage: AMC not applied',12,true);
   write(`Amount collected: ${amount(r.charge)}`,12,true);
  }
  write('Thank you for choosing Sports Center.',10);
