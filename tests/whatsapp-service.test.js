@@ -12,7 +12,7 @@ test('WhatsApp complaint books a technician job atomically, deduplicates, verifi
   await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;create schema auth;create table auth.users(id uuid primary key,raw_app_meta_data jsonb default '{}'::jsonb);
   create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
   grant usage on schema public,auth to authenticated,service_role,anon;grant execute on function auth.uid() to authenticated,service_role;`);
-  for(const file of ['schema.sql','quotations.sql','whatsapp-agent.sql','staff-accounts.sql','migrations/20261124132142_expanded_whatsapp_assistant.sql','migrations/20261124134237_warm_assistant_summaries.sql','migrations/20261124172214_service_visit_receipts.sql','migrations/20261124180240_sales_followup_history.sql','sales-service.sql',migration])await db.exec(await readFile(new URL('../supabase/'+file,import.meta.url),'utf8'));
+  for(const file of ['schema.sql','quotations.sql','whatsapp-agent.sql','staff-accounts.sql','migrations/20261124132142_expanded_whatsapp_assistant.sql','migrations/20261124134237_warm_assistant_summaries.sql','migrations/20261124172214_service_visit_receipts.sql','migrations/20261124180240_sales_followup_history.sql','sales-service.sql',migration,'migrations/20261129105501_whatsapp_enquiry_capture.sql'])await db.exec(await readFile(new URL('../supabase/'+file,import.meta.url),'utf8'));
   await q('insert into auth.users(id) values($1),($2)',[admin,tech]);
   await q("insert into profiles(id,name,role) values($1,'Admin','admin'),($2,'Technician','technician')",[admin,tech]);
   await db.exec('update agent_settings set enabled=true,reply_to_new_contacts=true');
@@ -30,12 +30,23 @@ test('WhatsApp complaint books a technician job atomically, deduplicates, verifi
    await db.exec('reset role');
    return {c,m,action};
   }
-  await receive('high');await receive('My treadmill is not working');
+  await receive('high');
+  assert.equal(await val('select count(*) from inquiries'),0,'greeting alone is not an enquiry');
+  await receive('My treadmill is not working');
+  assert.equal(await val('select count(*) from inquiries'),1,'repair requirement is saved as an enquiry');
   assert.equal(await val("select count(*) from service_calls"),0);
   await receive('Test Gym');assert.equal(await val('select count(*) from service_calls'),0);
   const last=await receive('Tarabai Park, Kolhapur');
   assert.equal(await val('select count(*) from service_calls'),1);
   const call=(await q('select * from service_calls'))[0];
+  const lead=(await q('select * from inquiries'))[0];
+  assert.equal(lead.source,'whatsapp');assert.equal(lead.other_reason,'Machinery service / repair');
+  assert.match(lead.requirements,/My treadmill is not working/);assert.match(lead.requirements,/Test Gym/);assert.match(lead.requirements,/Tarabai Park/);
+  assert.equal(await val('select count(*) from inquiries'),1,'later messages update the open enquiry');
+  assert.equal(await val('select consent from agent_conversations where phone=$1',['919876543210']),false);
+  assert.equal(await val('select inquiry_id from agent_conversations where phone=$1',['919876543210']),null,'saving a lead does not implicitly enrol follow-ups');
+  assert.equal(await val('select count(*) from agent_requests where inquiry_id=$1',[lead.id]),1);
+
   assert.equal(call.machine,'treadmill');assert.equal(call.phone,'919876543210');assert.equal(call.source,'whatsapp');assert.equal(call.location,'Tarabai Park, Kolhapur');
   assert.equal(await val('select count(*) from business_receipts where call_id=$1',[call.id]),1);
   assert.match(await val("select body from agent_outbox where dedupe_key=$1",['reply:'+last.m.id]),/Service call booked.*Reference:/s);

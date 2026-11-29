@@ -6,6 +6,7 @@ import {INQUIRY_STATUSES,isClosed,isConverted,today,shiftDate,dateLabel,money} f
 import {CALL_OUTCOMES,validateFollowupEntry} from './followup-domain';
 import {whatsappLink} from './whatsapp';
 import './followups.css';
+import InquiryRequirements from './InquiryRequirements';
 
 export default function FollowupEditor({inquiry,close,save,history=[]}){
  const [values,setValues]=useState({status:inquiry.status,call_outcome:'',follow_up:inquiry.follow_up&&inquiry.follow_up>=today()?inquiry.follow_up:today(),amount:inquiry.amount||0,notes:'',next_action:inquiry.next_action||''});
@@ -22,7 +23,7 @@ export default function FollowupEditor({inquiry,close,save,history=[]}){
  const change=(key,value)=>{request.current=crypto.randomUUID();setValues(v=>({...v,[key]:value}));};
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{const entry=validateFollowupEntry(values);await save('followup_history',{...entry,request_id:request.current,revision:inquiry.followup_revision||0},inquiry.id);}catch(e){setError(e.message);}finally{setBusy(false);}}
  const closed=isClosed(values.status);
- return <Dialog title="Update follow-up" close={close} busy={busy} wide><div className="followup-editor"><section className="followup-entry"><div className="followup-customer"><div><h3>{inquiry.name}</h3><p>{inquiry.reason}</p></div><div><a className="button secondary compact" href={`tel:${inquiry.phone}`}><Phone size={16}/>{inquiry.phone}</a><a className="icon-button" aria-label={`WhatsApp ${inquiry.name}`} href={whatsappLink(inquiry.phone,`Hello ${inquiry.name}, following up on your Sports Center inquiry.`)} target="_blank" rel="noreferrer"><MessageCircle size={20}/></a></div></div><form onSubmit={submit}>
+ return <Dialog title="Update follow-up" close={close} busy={busy} wide><div className="followup-editor"><section className="followup-entry"><div className="followup-customer"><div><h3>{inquiry.name}</h3><p>{inquiry.reason}</p></div><div><a className="button secondary compact" href={`tel:${inquiry.phone}`}><Phone size={16}/>{inquiry.phone}</a><a className="icon-button" aria-label={`WhatsApp ${inquiry.name}`} href={whatsappLink(inquiry.phone,`Hello ${inquiry.name}, following up on your Sports Center inquiry.`)} target="_blank" rel="noreferrer"><MessageCircle size={20}/></a></div></div><InquiryRequirements inquiry={inquiry} expanded/><form onSubmit={submit}>
  {error&&<div className="form-error" role="alert">{error}</div>}
  <Label title="Call outcome"><select required value={values.call_outcome} onChange={e=>{const outcome=e.target.value;request.current=crypto.randomUUID();setValues(v=>({...v,call_outcome:outcome,status:v.status==='New'?(outcome==='Connected'?'Call done':outcome==='Call not received'?'Call not received':v.status):v.status}));}}><option value="" disabled>Select call outcome</option>{CALL_OUTCOMES.map(s=><option key={s}>{s}</option>)}</select></Label>
  <Label title="Lead status"><select value={values.status} onChange={e=>change('status',e.target.value)}>{INQUIRY_STATUSES.map(s=><option key={s}>{s}</option>)}</select></Label>

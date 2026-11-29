@@ -6,8 +6,30 @@ import { normalizeInquiry,today } from './domain';
 import {validateFollowupEntry} from './followup-domain';
 import {validateSale,coverageFor,convertedSaleInquiry} from './sales-domain';
 import {phoneNumber} from '../server/agent-domain';
+import {isEnquiryRequirement,whatsappEnquiryCategory} from '../shared/whatsapp-enquiry';
 export const supabase = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY ? createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY) : null;
 const KEY='sports-center-demo-v1';
+export async function loadInquiryRows(){
+ if(!supabase)return (await readDemo())?.inquiries?.map(normalizeInquiry)||[];
+ const rows=[];
+ for(let start=0;;start+=1000){const {data,error}=await supabase.from('inquiries').select('*').order('id').range(start,start+999);if(error)throw error;rows.push(...data);if(data.length<1000)break;}
+ return rows.map(normalizeInquiry);
+}
+export async function captureDemoAgentEnquiry(action,conversation){
+ if(supabase)return;
+ const request=action.request;
+ if(!isEnquiryRequirement(request)||conversation.opted_out)return;
+ const data=await readDemo(),phone=phoneNumber(conversation.phone);if(!data||!phone)return;
+ const open=data.inquiries.filter(i=>!['Converted','Not interested'].includes(i.status)&&phoneNumber(i.phone)===phone);
+ let inquiry=open.find(i=>i.whatsapp_conversation_id===conversation.id)||open.find(i=>i.id===conversation.inquiry_id)||(open.length===1?open[0]:null);
+ const message=request.details.customer_message.trim(),providedName=request.details.contact_name||message.match(/(?:^|[\n;])\s*(?:my name is|contact name:|name:)\s*([^\n;,]+)/i)?.[1]?.trim(),name=providedName||conversation.name||request.details.gym_name||`WhatsApp customer +${phone}`;
+ if(!inquiry)inquiry={id:crypto.randomUUID(),name:name.slice(0,120),phone,...whatsappEnquiryCategory(request),status:'New',follow_up:today(),notes:'',amount:0,next_action:'Review WhatsApp requirements',source:'whatsapp',created_at:new Date().toISOString(),followup_revision:0};
+ const lines=(inquiry.requirements||'').split('\n');
+ const requirements=lines.includes(message)?inquiry.requirements:[inquiry.requirements,`${request.summary||'Customer requirements'}\n${message}`].filter(Boolean).join('\n\n');
+ const updated={...inquiry,requirements,whatsapp_conversation_id:conversation.id,name:inquiry.source==='whatsapp'&&(inquiry.name.startsWith('WhatsApp customer +')||providedName)?name.slice(0,120):inquiry.name};
+ await writeDemo({...data,inquiries:[updated,...data.inquiries.filter(i=>i.id!==inquiry.id)]});
+ return updated;
+}
 export async function loadData(role) {
  if(!supabase) {
   let saved=await readDemo();

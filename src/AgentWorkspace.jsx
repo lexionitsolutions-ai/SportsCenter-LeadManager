@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {MessageCircle, RefreshCw, Send, UserRound, Bot, CheckCircle2} from 'lucide-react';
-import {supabase,bookDemoAgentService} from './store';
+import {supabase,bookDemoAgentService,captureDemoAgentEnquiry} from './store';
 import {whatsappNumber} from './whatsapp';
 import {decideReply, indiaDate, isStop} from '../server/agent-domain';
 import './agent.css';
@@ -70,6 +70,8 @@ export default function AgentWorkspace({inquiries,onRefresh,catalog=[]}) {
  function simulate(e){e.preventDefault();act(async()=>{
   const now=new Date().toISOString(),m={id:crypto.randomUUID(),conversation_id:selected,body:sample,occurred_at:now};
   let action=demo.settings.enabled||isStop(sample)?decideReply({text:sample,conversation,inquiry:linked,catalog,slots:demo.slots||[],history:[...demo.messages.filter(m=>m.conversation_id===selected).slice(-11),m]}):{kind:'skip',text:''};
+  const enquiry=await captureDemoAgentEnquiry(action,conversation);
+  if(enquiry)await onRefresh?.();
   if(action.request?.details?.request_type==='repair'&&action.request.details.ready){
    const call=await bookDemoAgentService(action.request.details,conversation);
    action={...action,text:action.text+`\n\nDemo service call booked. Reference: ${call.id}`,context:{...action.context,flow:null,service_intake:null,last_service_call_id:call.id},request:{...action.request,status:'completed',details:{...action.request.details,service_call_id:call.id,booking_status:'booked'}}};
