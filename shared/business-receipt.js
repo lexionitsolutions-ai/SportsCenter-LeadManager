@@ -1,4 +1,5 @@
 import {jsPDF} from 'jspdf';
+import {saleGoodsRows} from './sale-goods.js';
 const amount=n=>`INR ${Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
 const businessDay=value=>value?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(value)):'';
 export function businessFilename({kind,record}){return `SC-${kind==='sale'?'Sale':'Service'}-${record.id}-${record.status||'receipt'}.pdf`;}
@@ -11,13 +12,21 @@ export function businessPdf({kind,record:r}){
  const write=(text,size=11,bold=false)=>{
   doc.setFontSize(size);doc.setFont('helvetica',bold?'bold':'normal');
   // Built-in PDF fonts support Latin text; keep INR readable on every device.
-  const lines=doc.splitTextToSize(String(text??'').replace(/₹/g,'INR '),170);
+  const lines=doc.splitTextToSize(String(text??'').replace(/₹/g,'INR ').replace(/[\u2010-\u2015]/g,'-'),170);
   for(const line of lines){if(y>275){doc.addPage();y=23;}doc.text(line,20,y);y+=size*0.5+3;}y+=3;
  };
  write('SPORTS CENTER',22,true);write(kind==='sale'?'SALE RECEIPT':r.status==='Resolved'?'SERVICE RESOLUTION RECEIPT':'SERVICE BOOKING RECEIPT',14,true);
  write(`Reference: ${r.id}`,9);write(`Customer: ${r.name}`,13,true);write(`Contact: ${r.phone}`);
  if(kind==='sale'){
-  write(`Sale date: ${r.sold_on||r.created_at?.slice(0,10)||''}`);write(`Category: ${r.category}`);write(`Goods / AMC details: ${r.goods}`);
+  write(`Sale date: ${r.sold_on||r.created_at?.slice(0,10)||''}`);write(`Category: ${r.category}`);
+  write('Goods / AMC details',12,true);
+  for(const [index,item] of saleGoodsRows(r.goods).entries()){
+   // Keep normal equipment entries and their price line on the same page.
+   const required=doc.splitTextToSize(item.name,170).length*8.5+17;
+   if(required<240&&y+required>275){doc.addPage();y=23;}
+   write(`${index+1}. ${item.name}`,11,true);
+   if(item.quantity!==null)write(`Qty: ${item.quantity}${item.unit?' '+item.unit:''} | Unit price: ${item.unitPrice===null?'Not recorded':amount(item.unitPrice)} | Line amount: ${amount(item.amount)}`,10);
+  }
   write(`Sale total: ${amount(Number(r.amount_paid)+Number(r.pending_amount))}`,12,true);write(`Paid: ${amount(r.amount_paid)}`);write(`Pending: ${amount(r.pending_amount)}`);
   write(`Payment: ${r.payment_method}`);write(`Cash: ${amount(r.cash_amount)} | UPI: ${amount(r.upi_amount)}`);
   write(`${r.category==='AMC renewal'?'Renewal':'Delivery'} date: ${r.renewal_date||r.delivery_date}`);

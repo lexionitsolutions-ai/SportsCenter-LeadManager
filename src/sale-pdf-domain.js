@@ -65,7 +65,8 @@ export function extractSaleItems(pages) {
  if(!items.length)throw Error('No machine rows could be read. Use a text-based invoice or quotation in a supported layout; scanned PDFs need OCR.');
  const total=Math.round(items.reduce((sum,i)=>sum+i.amount,0)*100)/100;
  if(quotedTotal!=null&&Math.abs(quotedTotal-total)>1)warnings.push('The extracted goods subtotal differs from the quotation total. Check for missing rows or additional charges.');
- return {items,warnings,total};
+ const pageSummary=pages.map((page,index)=>({page:index+1,items:items.filter(item=>item.page===index+1).length,hasText:page.some(item=>item.str?.trim())}));
+ return {items,warnings,total,pageSummary};
 }
 export function appendSaleItems(goods,items) {
  const money=n=>new Intl.NumberFormat('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2}).format(n);

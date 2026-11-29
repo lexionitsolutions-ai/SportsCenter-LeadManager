@@ -3,6 +3,7 @@ import {readSalePdf,validateSalePdf} from './sale-pdf';
 import SalePdfReader from './SalePdfReader';
 import {appendSaleItems} from './sale-pdf-domain';
 import {money} from './domain';
+import GoodsTable from './GoodsTable';
 export default function SalePdfImport({goods,onAdd,onBusy}) {
  const [reading,setReading]=useState(false),[preview,setPreview]=useState(null),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const active=useRef(0);
@@ -25,6 +26,6 @@ export default function SalePdfImport({goods,onAdd,onBusy}) {
   {reading&&<p role="status">Reading PDF…</p>}
   {error&&<p className="error-banner" role="alert">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
-  {preview&&<><p><strong>{preview.filename}</strong> · {preview.items.length} items found</p><div className="table-scroll"><table><thead><tr><th>Machine / model</th><th>Quantity</th><th>Amount (INR)</th></tr></thead><tbody>{preview.items.map((i,n)=><tr key={n}><td>{i.name}</td><td>{i.quantity} {i.unit}</td><td>{money(i.amount)}</td></tr>)}</tbody></table></div><p>Goods subtotal: <strong>{money(preview.total)}</strong>. Taxes and other charges excluded.</p>{preview.warnings.map(w=><p key={w} role="status">{w}</p>)}<p className="form-hint">Check the extracted rows, then add them to the editable goods field.</p><div className="business-actions"><button type="button" className="button secondary compact" onClick={()=>{setPreview(null);setError('');}}>Discard import</button><button type="button" className="button primary compact" onClick={add}>Add items to sale of goods</button></div></>}
+  {preview&&<><p><strong>{preview.filename}</strong> · {preview.items.length} items found</p><p role="status">Read all {preview.pageSummary.length} PDF pages. {preview.items.length} items extracted in total.</p><ul className="pdf-page-summary" aria-label="Extraction by page">{preview.pageSummary.map(p=><li key={p.page}>Page {p.page}: {p.items} items{!p.hasText?' (no readable text)':''}</li>)}</ul><GoodsTable items={preview.items}/><p>Goods subtotal: <strong>{money(preview.total)}</strong>. Taxes and other charges excluded.</p>{preview.warnings.map(w=><p key={w} role="status">{w}</p>)}<p className="form-hint">Check the extracted rows, then add them to the editable goods field.</p><div className="business-actions"><button type="button" className="button secondary compact" onClick={()=>{setPreview(null);setError('');}}>Discard import</button><button type="button" className="button primary compact" onClick={add}>Add items to sale of goods</button></div></>}
  </section>;
 }
