@@ -4,6 +4,7 @@ import {createClient} from '@supabase/supabase-js';
 import {decideReply, normalizeEvolution, phoneNumber} from './agent-domain.js';
 import {sameSecret, verifyTelephony, sendEvolution} from './transport.js';
 import {runVisitReceipts} from './visit-receipts.js';
+import {runBusinessReceipts} from './business-receipts.js';
 
 export function loadConfig(env = process.env) {
   for (const key of ['SUPABASE_URL','SUPABASE_SERVICE_ROLE_KEY','EVOLUTION_URL','EVOLUTION_INSTANCE_TOKEN','EVOLUTION_INSTANCE_ID','AGENT_WEBHOOK_SECRET']) {
@@ -62,7 +63,8 @@ export function createWebhookHandler({db,config}) {
       } else return respond(404,{error:'Not found'});
       if (event?.type==='outbound_echo') {
         const receipt=await rows(db.from('visit_receipts').select('visit_id').eq('provider_id',event.provider_id).limit(1));
-        if(receipt.length)event=null;
+        const business=await rows(db.from('business_receipts').select('id').eq('provider_id',event.provider_id).limit(1));
+        if(receipt.length||business.length)event=null;
       }
       if (event) await rpc(db,'agent_receive',{p_event:event});
       respond(200,{accepted:true}); // Only acknowledge after the durable database transaction commits.
@@ -129,7 +131,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   let running=false,stopping=false;
   const tick=async()=>{
     if(running || stopping)return;running=true;
-    try{await runVisitReceipts({db,config});await runCycle({db,config});}catch(error){
+    try{await runVisitReceipts({db,config});await runBusinessReceipts({db,config});await runCycle({db,config});}catch(error){
       const code=/^[A-Z0-9]{3,10}$/.test(error?.code||'')?error.code:'unavailable';
       const message=`Agent cycle failed (${code}). Check database permissions, migrations and connection.`;
       console.error(message);

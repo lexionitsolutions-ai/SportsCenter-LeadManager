@@ -12,7 +12,7 @@ test('sales follow-ups require outcomes, customer notes and a next date for open
  for(const change of [{call_outcome:''},{notes:''},{follow_up:''},{follow_up:'2026-11-23'}])assert.throws(()=>validateFollowupEntry({...base,...change},'2026-11-24'));
  for(const call_outcome of CALL_OUTCOMES)assert.equal(validateFollowupEntry({...base,call_outcome},'2026-11-24').call_outcome,call_outcome);
  const closed=validateFollowupEntry({...base,status:'Not interested',follow_up:'',next_action:'Old action'},'2026-11-24');assert.equal(closed.follow_up,null);assert.equal(closed.next_action,'');
- assert.equal(homeForRole('salesperson'),'followups');assert.deepEqual(primaryForRole('salesperson'),['inquiries','followups']);assert.deepEqual(toolsForRole('salesperson'),[]);
+ assert.equal(homeForRole('salesperson'),'inquiries');assert.deepEqual(primaryForRole('salesperson'),['inquiries','sales']);assert.deepEqual(toolsForRole('salesperson'),['followups']);
  assert.equal(validateStaff({name:'Sales',phone:'9876543210',password:'Example123456',role:'salesperson'}).role,'salesperson');
 });
 

@@ -6,11 +6,10 @@ export function BrandLogo({large=false}){
  return <span className={`brand-lockup ${large?'brand-lockup-large':''}`}><img className="brand-shield" src="/brand/sc-shield-hd.png" alt="Sports Centre SC shield" width="64" height="64"/><span className="brand-wordmark" aria-hidden="true"><span>SPORTS</span><span>CENTRE</span></span></span>;
 }
 
-const shortLabels={dashboard:'Overview',inquiries:'Inquiries',followups:'Follow-ups',services:'Service & AMC',quotations:'Quotations'};
+const shortLabels={dashboard:'Dashboard',inquiries:'Enquiry',sales:'Sale',followups:'Follow-ups',services:'Service',quotations:'Quotations'};
 export function BottomNavigation({pages,page,role,due,onNavigate,onNewInquiry,inert=false}){
  const items=primaryForRole(role).map(id=>pages.find(p=>p[0]===id)).filter(Boolean);
- return <nav className={`bottom-navigation ${['admin','salesperson'].includes(role)?'has-create-action':''} ${items.length===1?'single-destination':''}`} style={{'--nav-items':items.length}} aria-label="Main navigation" inert={inert||undefined}>
-  {['admin','salesperson'].includes(role)&&<button className="bottom-nav-create" aria-label="New inquiry" onClick={onNewInquiry}><Plus size={27} strokeWidth={2}/></button>}
+ return <nav className={`bottom-navigation ${items.length===1?'single-destination':''}`} style={{'--nav-items':items.length}} aria-label="Main navigation" inert={inert||undefined}>
   {items.map(([id,label,Icon])=><button key={id} className={`bottom-nav-item ${page===id?'active':''}`} aria-label={id==='followups'&&due>0?`${label}, ${due} due`:label} aria-current={page===id?'page':undefined} onClick={()=>onNavigate(id)}><span className="bottom-nav-icon"><Icon size={21} strokeWidth={page===id?2.2:1.7}/>{id==='followups'&&due>0&&<span className="bottom-nav-count" aria-label={`${due} due`}>{due>99?'99+':due}</span>}</span><span>{shortLabels[id]||label}</span></button>)}
  </nav>;
 }

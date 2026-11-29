@@ -2,27 +2,78 @@ import { createClient } from '@supabase/supabase-js';
 import { seed } from './seed';
 import { demoMachines, normalizeMachine } from './quotation-domain';
 import { readDemo, writeDemo } from './demo-database';
-import { normalizeInquiry } from './domain';
+import { normalizeInquiry,today } from './domain';
 import {validateFollowupEntry} from './followup-domain';
+import {validateSale,coverageFor,convertedSaleInquiry} from './sales-domain';
 export const supabase = import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY ? createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY) : null;
 const KEY='sports-center-demo-v1';
 export async function loadData(role) {
  if(!supabase) {
   let saved=await readDemo();
   if(!saved){const legacy=localStorage.getItem(KEY);saved=legacy?JSON.parse(legacy):seed();}
-  const demo={machines:demoMachines(),quotations:[],...saved};
+  const demo={machines:demoMachines(),quotations:[],sales:[],service_calls:[],service_events:[],business_receipts:[],service_links:[],...saved};
+  demo.equipment_coverage=demo.sales.filter(s=>s.coverage_end).map(({id,gym_id,name,goods,category,coverage_start,coverage_end})=>({id,gym_id,name,goods,category,coverage_start,coverage_end}));
   demo.inquiries=demo.inquiries.map(normalizeInquiry);
   const samples=demoMachines();
   demo.machines=demo.machines.map(m=>normalizeMachine(m.demo?{...samples.find(s=>s.id===m.id),...m,image_url:m.image_url||samples.find(s=>s.id===m.id)?.image_url||''}:m));
   await writeDemo(demo);localStorage.removeItem(KEY);return demo;
  }
- const names=role==='technician'?['gyms','visits']:role==='salesperson'?['inquiries']:['inquiries','gyms','visits','deliveries','machines','quotations'];
+ const names=role==='technician'?['gyms','visits','service_calls','service_events','business_receipts']:role==='salesperson'?['inquiries','sales','gyms','machines','business_receipts']:['inquiries','gyms','visits','deliveries','machines','quotations','sales','service_calls','service_events','business_receipts'];
  const results=await Promise.all(names.map(async name=>{
   const rows=[];let start=0;
   do {const {data,error}=await supabase.from(name).select('*').order('id').range(start,start+999);if(error)throw error;rows.push(...data);if(data.length<1000)break;start+=1000;}while(true);
   return [name,name==='inquiries'?rows.map(normalizeInquiry):rows];
  }));
- return {inquiries:[],gyms:[],visits:[],deliveries:[],machines:[],quotations:[],...Object.fromEntries(results)};
+ const coverage=await supabase.rpc('equipment_coverage');if(coverage.error)throw coverage.error;
+ return {inquiries:[],gyms:[],visits:[],deliveries:[],machines:[],quotations:[],sales:[],service_calls:[],service_events:[],business_receipts:[],equipment_coverage:coverage.data,...Object.fromEntries(results)};
+}
+export async function recordSale(input,data){
+ const fields=validateSale(input);let sale,gym,inquiry;
+ if(supabase){const result=await supabase.rpc('record_sale',{p_sale:fields});if(result.error)throw result.error;({sale,gym,inquiry}=result.data);}
+ else{
+  if(fields.inquiry_id&&!data.inquiries.some(i=>i.id===fields.inquiry_id))throw Error('The selected enquiry is unavailable. Refresh and select it again.');
+  const coverage=coverageFor(fields);let gymId=fields.gym_id||null;
+  if(coverage){
+   gym=data.gyms.find(g=>g.id===gymId)||data.gyms.find(g=>g.name.toLowerCase()===fields.name.toLowerCase()&&g.phone.replace(/\D/g,'')===fields.phone.replace(/\D/g,''));
+   gym={...gym,id:gym?.id||crypto.randomUUID(),name:gym?.name||fields.name,contact:fields.contact||fields.name,phone:fields.phone,location:fields.location||gym?.location||'Location to be confirmed',amc_renewal:gym?.amc_renewal>coverage.end?gym.amc_renewal:coverage.end};gymId=gym.id;
+  }
+  sale={...fields,id:fields.id||crypto.randomUUID(),gym_id:gymId,sold_on:today(),created_at:new Date().toISOString(),coverage_start:coverage?.start||null,coverage_end:coverage?.end||null};
+ }
+ if(data.sales.some(s=>s.id===sale.id))return {data,sale};
+ const source=data.inquiries.find(i=>i.id===sale.inquiry_id);
+ if(!supabase&&source)inquiry=convertedSaleInquiry(source,sale);
+ const next={...data,sales:[sale,...data.sales],equipment_coverage:sale.coverage_end?[sale,...(data.equipment_coverage||[])]:data.equipment_coverage,gyms:gym?[gym,...data.gyms.filter(g=>g.id!==gym.id)]:data.gyms};
+ if(inquiry){next.inquiries=data.inquiries.map(i=>i.id===inquiry.id?inquiry:i);if(!supabase)next.followup_history=[{id:crypto.randomUUID(),inquiry_id:inquiry.id,source:'staff',actor_name:'Sales team',status:'Converted',call_outcome:inquiry.last_call_outcome||'Not called',notes:inquiry.notes,next_action:'',follow_up:null,amount:inquiry.amount,created_at:new Date().toISOString()},...(data.followup_history||[])];}
+ if(!supabase)await writeDemo(next);return {data:next,sale};
+}
+export async function transitionService(call,status,resolution,charge,data,actor,coverageId=null){
+ if(supabase){const result=await supabase.rpc('transition_service_call',{p_call:call.id,p_status:status,p_resolution:resolution,p_charge:Number(charge),p_expected:call.status,p_coverage:coverageId||null});if(result.error)throw result.error;return loadData(actor.role);}
+ if(status==='Resolved'&&!resolution.trim())throw Error('Describe how the issue was resolved.');
+ if(!Number.isFinite(Number(charge))||Number(charge)<0)throw Error('Enter a valid service amount.');
+ const contract=data.sales.find(s=>s.id===coverageId&&s.gym_id===call.gym_id)||data.sales.find(s=>s.gym_id===call.gym_id&&call.machine?.trim()&&s.goods.toLowerCase().includes(call.machine.trim().toLowerCase())&&s.coverage_start<=today()&&s.coverage_end>today());
+ const covered=Boolean(contract&&contract.coverage_start<=today()&&contract.coverage_end>today());
+ if(covered&&status==='Resolved'&&Number(charge)!==0)throw Error('Servicing is free under active AMC. Set the amount to zero.');
+ const stamp=new Date().toISOString(),saved={...call,status,resolution:status==='Resolved'?resolution.trim():'',charge:status==='Resolved'?Number(charge):0,resolved_at:status==='Resolved'?stamp:null,technician_name:actor.name,coverage_sale_id:contract?.id||null,amc_covered:covered};
+ const next={...data,service_calls:data.service_calls.map(c=>c.id===call.id?saved:c),service_events:[{id:crypto.randomUUID(),call_id:call.id,status,notes:saved.resolution,actor_name:actor.name,created_at:stamp},...data.service_events]};
+ await writeDemo(next);return next;
+}
+export async function serviceLink(gym,data){
+ let token;
+ if(supabase){const result=await supabase.rpc('get_service_link',{p_gym:gym.id});if(result.error)throw result.error;token=result.data;}
+ else{
+  const prior=(data.service_links||[]).find(l=>l.gym_id===gym.id);token=prior?.token||crypto.randomUUID();
+  if(!prior)await writeDemo({...data,service_links:[...(data.service_links||[]),{gym_id:gym.id,token}]});
+ }
+ const url=new URL(window.location.href);url.search='';url.hash='';url.searchParams.set('service',token);return url.toString();
+}
+export async function submitPublicService(token,issue,machine){
+ if(!issue.trim())throw Error('Describe the issue.');
+ if(supabase){const result=await supabase.rpc('submit_service_call',{p_token:token,p_issue:issue.trim(),p_machine:machine.trim()});if(result.error)throw result.error;return result.data;}
+ const data=await readDemo(),link=data?.service_links?.find(l=>l.token===token),gym=data?.gyms.find(g=>g.id===link?.gym_id);
+ if(!gym)throw Error('This service link is invalid. Contact Sports Center for a new link.');
+ const call={id:crypto.randomUUID(),gym_id:gym.id,name:gym.name,phone:gym.phone,machine,issue,status:'Open',created_at:new Date().toISOString(),resolved_at:null,resolution:'',charge:0};
+ const event={id:crypto.randomUUID(),call_id:call.id,status:'Open',notes:issue,actor_name:'Customer',created_at:call.created_at};
+ await writeDemo({...data,service_calls:[call,...data.service_calls],service_events:[event,...data.service_events]});return call.id;
 }
 export async function saveFollowup(id,input,data,actorName){
  const entry=validateFollowupEntry(input),current=data.inquiries.find(i=>i.id===id);
